@@ -20,9 +20,21 @@ on:
         type: string
         default: "26.5.1"
       target-path:
-        description: Path checked by Black.
+        description: Path checked by Black when changed-files-only is disabled.
         type: string
         default: .
+      changed-files-only:
+        description: Check added and modified Python files from the Git diff.
+        type: boolean
+        default: false
+      target-ref:
+        description: Base ref or commit for changed-files-only.
+        type: string
+        default: ""
+      source-ref:
+        description: Source ref or commit to check out for changed-files-only.
+        type: string
+        default: ""
 
 jobs:
   format-check:
@@ -34,6 +46,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.changed-files-only && inputs.source-ref || '' }}
+          fetch-depth: ${{ inputs.changed-files-only && '0' || '1' }}
 
       - name: Setup Python
         uses: CAVISE/pipelines/actions/setup-python-pip@main
@@ -49,5 +64,21 @@ jobs:
       - name: Check Python formatting
         shell: bash
         env:
+          CHANGED_FILES_ONLY: ${{ inputs.changed-files-only }}
           TARGET_PATH: ${{ inputs.target-path }}
-        run: python -m black --check --diff "$TARGET_PATH"
+          TARGET_REF: ${{ inputs.target-ref }}
+          SOURCE_REF: ${{ inputs.source-ref }}
+        run: |
+          if [[ "$CHANGED_FILES_ONLY" != 'true' ]]; then
+            python -m black --check --diff "$TARGET_PATH"
+            exit
+          fi
+
+          if [[ -z "$TARGET_REF" || -z "$SOURCE_REF" ]]; then
+            echo 'changed-files-only requires both target-ref and source-ref' >&2
+            exit 1
+          fi
+
+          target_commit=$(git rev-parse --verify --end-of-options "$TARGET_REF^{commit}")
+          git diff --name-only --find-renames --diff-filter=AM -z "$target_commit...HEAD" -- '*.py' '*.pyi' |
+            xargs -0 -r python -m black --check --diff --
